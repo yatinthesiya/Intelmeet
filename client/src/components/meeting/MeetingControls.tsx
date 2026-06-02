@@ -1,4 +1,4 @@
-import { Mic, MicOff, Video, VideoOff, Monitor, MessageSquare, Users, Phone, MoreHorizontal } from 'lucide-react';
+import { Mic, MicOff, Video, VideoOff, Monitor, MessageSquare, Users, Phone, SwitchCamera } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { useMeetingStore } from '../../store/meetingStore';
 import clsx from 'clsx';
@@ -8,9 +8,10 @@ interface Props {
   meetingId: string;
   socket: Socket | null;
   onLeave: () => void;
+  onSwitchCamera: () => void;
 }
 
-export default function MeetingControls({ meetingId, socket, onLeave }: Props) {
+export default function MeetingControls({ meetingId, socket, onLeave, onSwitchCamera }: Props) {
   const {
     isAudioOn, isVideoOn, isScreenSharing, isChatOpen, isParticipantsOpen,
     toggleAudio, toggleVideo, toggleScreenShare, toggleChat, toggleParticipants,
@@ -86,6 +87,11 @@ export default function MeetingControls({ meetingId, socket, onLeave }: Props) {
         active={!isScreenSharing}
         onClick={handleScreenShare}
       />
+      <ControlButton
+        icon={SwitchCamera}
+        label="Switch Cam"
+        onClick={onSwitchCamera}
+      />
 
       <div className="w-px h-8 bg-surface-600" />
 
@@ -101,11 +107,6 @@ export default function MeetingControls({ meetingId, socket, onLeave }: Props) {
         label={`People (${participants.length + 1})`}
         active={!isParticipantsOpen}
         onClick={toggleParticipants}
-      />
-      <ControlButton
-        icon={MoreHorizontal}
-        label="More"
-        onClick={() => toast('More options coming soon', { icon: '🔜' })}
       />
 
       <div className="w-px h-8 bg-surface-600" />

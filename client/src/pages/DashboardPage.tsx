@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Video, Users, Clock, LogIn, X, Loader2, Calendar, TrendingUp, Zap } from 'lucide-react';
+import { Plus, Video, Users, Clock, LogIn, X, Loader2, Calendar, Zap } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import Sidebar from '../components/ui/Sidebar';
@@ -33,11 +33,17 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadMeetings();
-    // Check if new meeting modal should open
     if (sessionStorage.getItem('openNewMeeting')) {
       setShowNewModal(true);
       sessionStorage.removeItem('openNewMeeting');
     }
+  }, [loadMeetings]);
+
+  // FIX: Refresh stats when returning to dashboard (e.g. after a meeting ends)
+  useEffect(() => {
+    const handleFocus = () => loadMeetings();
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [loadMeetings]);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -65,11 +71,20 @@ export default function DashboardPage() {
     navigate(`/meeting/${id}`);
   };
 
+  // FIX: Real stats from actual meeting data
+  const totalMinutes = meetings.reduce((acc, m) => acc + (m.duration || 0), 0);
+  const hoursDisplay = totalMinutes >= 60
+    ? `${(totalMinutes / 60).toFixed(1)}h`
+    : `${totalMinutes}m`;
+  const collaborators = new Set(
+    meetings.flatMap(m => (m.participants || []).map((p: any) => p.name || p.userId))
+  ).size;
+
   const stats = [
     { icon: Video, label: 'Total Meetings', value: meetings.length, color: 'text-brand-400' },
-    { icon: Clock, label: 'Hours Saved', value: `${(meetings.length * 0.8).toFixed(1)}h`, color: 'text-emerald-400' },
+    { icon: Clock, label: 'Time in Meetings', value: hoursDisplay, color: 'text-emerald-400' },
     { icon: Zap, label: 'AI Summaries', value: meetings.filter(m => m.summary).length, color: 'text-amber-400' },
-    { icon: Users, label: 'Collaborators', value: Math.max(1, meetings.length * 2), color: 'text-rose-400' },
+    { icon: Users, label: 'Collaborators', value: collaborators, color: 'text-rose-400' },
   ];
 
   return (
@@ -98,7 +113,6 @@ export default function DashboardPage() {
 
         {/* Quick Actions */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-          {/* New Meeting */}
           <div className="card border-brand-600/30 bg-gradient-to-br from-brand-900/40 to-surface-800">
             <h3 className="font-semibold text-white mb-1 flex items-center gap-2"><Plus size={16} className="text-brand-400"/> Start New Meeting</h3>
             <p className="text-slate-400 text-sm mb-4">Create an instant meeting room</p>
@@ -107,7 +121,6 @@ export default function DashboardPage() {
             </button>
           </div>
 
-          {/* Join Meeting */}
           <div className="card">
             <h3 className="font-semibold text-white mb-1 flex items-center gap-2"><LogIn size={16} className="text-brand-400"/> Join Meeting</h3>
             <p className="text-slate-400 text-sm mb-4">Enter a meeting ID to join</p>
@@ -142,7 +155,7 @@ export default function DashboardPage() {
           ) : (
             <div className="grid gap-3">
               {meetings.map((meeting) => (
-                <MeetingCard key={meeting._id || meeting.meetingId} meeting={meeting} onNavigate={navigate} />
+                <MeetingCard key={meeting._id || meeting.meetingId} meeting={meeting} onNavigate={navigate} onRefresh={loadMeetings} />
               ))}
             </div>
           )}
@@ -180,11 +193,23 @@ export default function DashboardPage() {
   );
 }
 
-function MeetingCard({ meeting, onNavigate }: { meeting: Meeting; onNavigate: (path: string) => void }) {
+function MeetingCard({ meeting, onNavigate, onRefresh }: {
+  meeting: Meeting;
+  onNavigate: (path: string) => void;
+  onRefresh: () => void;
+}) {
   const statusColors: Record<string, string> = {
     active: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
     ended: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
     scheduled: 'bg-brand-500/20 text-brand-400 border-brand-500/30',
+  };
+
+  const handleRejoin = () => {
+    onNavigate(`/meeting/${meeting.meetingId}`);
+  };
+
+  const handleSummary = () => {
+    onNavigate(`/meeting/${meeting.meetingId}/summary`);
   };
 
   return (
@@ -200,6 +225,9 @@ function MeetingCard({ meeting, onNavigate }: { meeting: Meeting; onNavigate: (p
               {format(new Date(meeting.startTime || meeting.createdAt), 'MMM d, h:mm a')}
             </span>
             <span className="font-mono text-xs text-slate-600">{meeting.meetingId}</span>
+            {meeting.duration ? (
+              <span className="text-slate-600 text-xs">{meeting.duration}m</span>
+            ) : null}
           </div>
         </div>
       </div>
@@ -208,12 +236,10 @@ function MeetingCard({ meeting, onNavigate }: { meeting: Meeting; onNavigate: (p
           {meeting.status}
         </span>
         {meeting.status === 'active' && (
-          <button onClick={() => onNavigate(`/meeting/${meeting.meetingId}`)}
-            className="btn-primary text-xs py-1.5 px-3">Rejoin</button>
+          <button onClick={handleRejoin} className="btn-primary text-xs py-1.5 px-3">Rejoin</button>
         )}
         {meeting.status === 'ended' && (
-          <button onClick={() => onNavigate(`/meeting/${meeting.meetingId}/summary`)}
-            className="btn-secondary text-xs py-1.5 px-3">Summary</button>
+          <button onClick={handleSummary} className="btn-secondary text-xs py-1.5 px-3">Summary</button>
         )}
       </div>
     </div>

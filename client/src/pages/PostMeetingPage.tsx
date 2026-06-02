@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Sparkles, CheckSquare, ArrowLeft, Copy, Download, Loader2, Plus, LayoutDashboard } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -19,7 +19,6 @@ export default function PostMeetingPage() {
     try {
       const res = await aiAPI.generateSummary({ meetingTitle: `Meeting ${meetingId}`, participantCount: 3 });
       setAiData(res.data);
-      // Save to meeting
       await meetingsAPI.saveSummary(meetingId!, {
         summary: res.data.summary,
         actionItems: res.data.actionItems,
@@ -53,6 +52,33 @@ export default function PostMeetingPage() {
     toast.success('Copied to clipboard!');
   };
 
+  // FIX: Download summary as a text file
+  const handleDownload = () => {
+    if (!aiData) {
+      toast.error('Generate a summary first');
+      return;
+    }
+    const text = [
+      `Meeting Summary — ${meetingId}`,
+      `Generated: ${new Date(aiData.generatedAt).toLocaleString()}`,
+      '',
+      '─── Summary ───',
+      aiData.summary,
+      '',
+      '─── Action Items ───',
+      ...aiData.actionItems.map((a, i) => `${i + 1}. ${a}`),
+    ].join('\n');
+
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `meeting-${meetingId}-summary.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success('Summary downloaded!');
+  };
+
   return (
     <div className="flex min-h-screen bg-surface-900">
       <Sidebar />
@@ -68,16 +94,22 @@ export default function PostMeetingPage() {
           </div>
         </div>
 
-        {/* Recording placeholder */}
+        {/* Download card */}
         <div className="card mb-6 flex items-center gap-4 animate-slide-up">
           <div className="w-12 h-12 rounded-xl bg-rose-500/20 flex items-center justify-center flex-shrink-0">
             <div className="w-3 h-3 rounded-full bg-rose-500" />
           </div>
           <div>
-            <p className="text-white font-medium">Meeting Recording</p>
-            <p className="text-slate-500 text-sm">Recording processing... will be available in a few minutes</p>
+            <p className="text-white font-medium">Meeting Summary File</p>
+            <p className="text-slate-500 text-sm">
+              {aiData ? 'Download your summary as a text file' : 'Generate a summary first to download'}
+            </p>
           </div>
-          <button className="btn-secondary text-sm ml-auto flex items-center gap-2" disabled>
+          <button
+            onClick={handleDownload}
+            className="btn-secondary text-sm ml-auto flex items-center gap-2"
+            disabled={!aiData}
+          >
             <Download size={14} /> Download
           </button>
         </div>
@@ -189,16 +221,10 @@ export default function PostMeetingPage() {
             </div>
 
             <div className="flex gap-3 mt-4 pt-4 border-t border-surface-600">
-              <button
-                onClick={() => navigate('/tasks')}
-                className="btn-secondary text-sm flex items-center gap-2"
-              >
+              <button onClick={() => navigate('/tasks')} className="btn-secondary text-sm flex items-center gap-2">
                 <LayoutDashboard size={14} /> View Task Board
               </button>
-              <button
-                onClick={() => navigate('/dashboard')}
-                className="btn-ghost text-sm flex items-center gap-2"
-              >
+              <button onClick={() => navigate('/dashboard')} className="btn-ghost text-sm flex items-center gap-2">
                 <ArrowLeft size={14} /> Back to Dashboard
               </button>
             </div>

@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import { MicOff, VideoOff, User } from 'lucide-react';
 import { useMeetingStore } from '../../store/meetingStore';
 import { useAuthStore } from '../../store/authStore';
@@ -11,29 +11,46 @@ function VideoTile({
   isMuted?: boolean; isVideoOff?: boolean; isScreenSharing?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [hasVideo, setHasVideo] = useState(false);
 
   useEffect(() => {
     if (videoRef.current && stream) {
       videoRef.current.srcObject = stream;
+      // Check for active video tracks
+      const checkVideo = () => {
+        const tracks = stream.getVideoTracks();
+        setHasVideo(tracks.length > 0 && tracks[0].readyState === 'live');
+      };
+      checkVideo();
+      stream.addEventListener('addtrack', checkVideo);
+      stream.addEventListener('removetrack', checkVideo);
+      return () => {
+        stream.removeEventListener('addtrack', checkVideo);
+        stream.removeEventListener('removetrack', checkVideo);
+      };
+    } else {
+      setHasVideo(false);
     }
   }, [stream]);
 
-  const hasVideoTrack = stream && stream.getVideoTracks().length > 0 && stream.getVideoTracks()[0].enabled;
+  const showVideo = hasVideo && !isVideoOff;
 
   return (
     <div className={clsx(
       'relative rounded-xl overflow-hidden bg-surface-700 flex items-center justify-center group',
       isScreenSharing && 'ring-2 ring-brand-500'
     )}>
-      {(hasVideoTrack && !isVideoOff) ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={isLocal}
-          className="w-full h-full object-cover"
-        />
-      ) : (
+      {/* Always render video element but hide it when not needed */}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={isLocal}
+        className={clsx('w-full h-full object-cover', !showVideo && 'hidden')}
+      />
+
+      {/* Avatar fallback */}
+      {!showVideo && (
         <div className="flex flex-col items-center gap-2">
           <div className="w-16 h-16 rounded-full bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center">
             <span className="text-white text-2xl font-semibold">
@@ -77,7 +94,6 @@ export default function VideoGrid({ remoteStreams }: { remoteStreams: Map<string
 
   return (
     <div className={gridClass}>
-      {/* Local stream */}
       <VideoTile
         stream={localStream}
         name={user?.name || 'You'}
@@ -86,8 +102,6 @@ export default function VideoGrid({ remoteStreams }: { remoteStreams: Map<string
         isVideoOff={!isVideoOn}
         isScreenSharing={isScreenSharing}
       />
-
-      {/* Remote streams */}
       {participants.map((participant) => (
         <VideoTile
           key={participant.socketId}

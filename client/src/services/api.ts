@@ -52,7 +52,31 @@ export const aiAPI = {
     duration?: number;
     participantCount?: number;
     chatMessages?: string[];
+    transcript?: string;       
   }) => api.post('/ai/summary', data),
+
+
+  generateSummaryDirect: async (data: {
+    transcript: string;
+    meetingTitle?: string;
+  }) => {
+    const GEMINI_KEY = import.meta.env.VITE_GEMINI_API_KEY;
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text:
+            `Summarize this video call "${data.meetingTitle || 'Meeting'}":\n` +
+            `- Key points\n- Decisions made\n- Action items\n\n${data.transcript}`
+          }] }]
+        }),
+      }
+    );
+    const json = await res.json();
+    return json.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  },
 };
 
 // Tasks

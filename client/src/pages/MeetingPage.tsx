@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { initSocket, disconnectSocket } from '../services/socket';
-import { meetingsAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { useMeetingStore } from '../store/meetingStore';
 import { useWebRTC } from '../hooks/useWebRTC';
@@ -13,7 +12,7 @@ import ChatPanel from '../components/meeting/ChatPanel';
 import ParticipantsPanel from '../components/meeting/ParticipantsPanel';
 import MeetingTopBar from '../components/meeting/MeetingTopBar';
 import { Loader2 } from 'lucide-react';
-
+import { aiAPI, meetingsAPI } from '../services/api';
 export default function MeetingPage() {
   const { meetingId } = useParams<{ meetingId: string }>();
   const navigate = useNavigate();
@@ -21,29 +20,28 @@ export default function MeetingPage() {
   const {
     setCurrentMeeting, setParticipants, addParticipant, removeParticipant,
     addMessage, isChatOpen, isParticipantsOpen, isAudioOn, isVideoOn,
-    localStream, reset,
+    reset,
   } = useMeetingStore();
 
   const socketRef = useRef<Socket | null>(null);
   const [loading, setLoading] = useState(true);
   const [leaving, setLeaving] = useState(false);
+  const [socketReady, setSocketReady] = useState(false);
 
-  const { initLocalStream, initiateCall, closePeer, stopLocalStream, remoteStreams } = useWebRTC(
-    socketRef.current, meetingId || '', user?.name || 'Guest'
+  const { initLocalStream, initiateCall, closePeer, stopLocalStream, remoteStreams, switchCamera } = useWebRTC(
+    socketRef, meetingId || '', user?.name || 'Guest'
   );
 
   const setupMeeting = useCallback(async () => {
     if (!meetingId || !user) return;
 
     try {
-      // Try to load meeting info
       try {
         const res = await meetingsAPI.getById(meetingId);
         setCurrentMeeting(res.data.meeting);
       } catch {
-        // Meeting not found, create context anyway for joining
         setCurrentMeeting({
-          meetingId: meetingId,
+          meetingId,
           title: `Meeting ${meetingId}`,
           host: user.id,
           hostName: user.name,
@@ -55,25 +53,21 @@ export default function MeetingPage() {
         });
       }
 
-      // Init media
       await initLocalStream(true, true);
 
-      // Init socket
       const socket = initSocket(token || undefined);
       socketRef.current = socket;
+      setSocketReady(true);
 
-      // Join room
       socket.emit('join-room', { meetingId, userName: user.name });
 
-      // Handle participants
       socket.on('room-participants', ({ participants }) => {
         setParticipants(participants.filter((p: any) => p.socketId !== socket.id));
       });
 
-      socket.on('user-joined', async ({ socketId, name, participants }) => {
+      socket.on('user-joined', async ({ socketId, name }) => {
         toast.success(`${name} joined`, { duration: 2000 });
         addParticipant({ socketId, userId: socketId, name, audio: true, video: true });
-        // Initiate WebRTC call
         const stream = useMeetingStore.getState().localStream || new MediaStream();
         await initiateCall(socketId, stream);
       });
@@ -84,40 +78,74 @@ export default function MeetingPage() {
         removeParticipant(socketId);
       });
 
-      // Chat
-      socket.on('receive-message', (message) => {
-        addMessage(message);
-      });
-
       setLoading(false);
     } catch (err) {
       console.error('Meeting setup error:', err);
       toast.error('Failed to join meeting');
       setLoading(false);
     }
-  }, [meetingId, user, token, initLocalStream, setCurrentMeeting, setParticipants, addParticipant, removeParticipant, addMessage, initiateCall, closePeer]);
+  }, [meetingId, user, token, initLocalStream, setCurrentMeeting, setParticipants, addParticipant, removeParticipant, initiateCall, closePeer]);
 
   useEffect(() => {
     setupMeeting();
-    return () => {
-      // Cleanup
-    };
+    return () => {};
   }, []);
 
-  // Sync audio/video tracks
   useEffect(() => {
-    if (localStream) {
-      localStream.getAudioTracks().forEach(t => { t.enabled = isAudioOn; });
-      localStream.getVideoTracks().forEach(t => { t.enabled = isVideoOn; });
+    const socket = socketRef.current;
+    if (!socket || !socketReady) return;
+    const handler = (message: any) => addMessage(message);
+    socket.on('receive-message', handler);
+    return () => { socket.off('receive-message', handler); };
+  }, [socketReady, addMessage]);
+
+  useEffect(() => {
+    const stream = useMeetingStore.getState().localStream;
+    if (stream) {
+      stream.getAudioTracks().forEach(t => { t.enabled = isAudioOn; });
+      stream.getVideoTracks().forEach(t => { t.enabled = isVideoOn; });
       if (socketRef.current) {
         socketRef.current.emit('media-state', { meetingId, audio: isAudioOn, video: isVideoOn });
       }
     }
-  }, [isAudioOn, isVideoOn, localStream, meetingId]);
+  }, [isAudioOn, isVideoOn, meetingId]);
 
   const handleLeaveMeeting = useCallback(async () => {
     setLeaving(true);
     try {
+      // 1. Gather chat messages for summary
+      const { messages, currentMeeting } = useMeetingStore.getState();
+      const chatMessages = messages.map(
+        (m: any) => `${m.senderName}: ${m.content}`
+      );
+
+      // 2. Generate AI summary before leaving
+      let summary = '';
+      let actionItems: string[] = [];
+      try {
+        toast.loading('Generating AI summary...', { id: 'ai-summary' });
+        const res = await aiAPI.generateSummary({
+          meetingTitle: currentMeeting?.title,
+          duration: currentMeeting?.startTime
+            ? Math.round((Date.now() - new Date(currentMeeting.startTime).getTime()) / 60000)
+            : undefined,
+          participantCount: (currentMeeting?.participants?.length || 0) + 1,
+          chatMessages,
+        });
+        summary = res.data?.summary || '';
+        actionItems = res.data?.actionItems || [];
+        toast.success('Summary generated!', { id: 'ai-summary' });
+      } catch (err) {
+        toast.error('Could not generate summary', { id: 'ai-summary' });
+        console.error('AI summary error:', err);
+      }
+
+      // 3. Save summary to DB
+      if (summary) {
+        await meetingsAPI.saveSummary(meetingId!, { summary, actionItems }).catch(() => {});
+      }
+
+      // 4. Leave the meeting
       socketRef.current?.emit('leave-room', { meetingId });
       stopLocalStream();
       disconnectSocket();
@@ -145,17 +173,16 @@ export default function MeetingPage() {
       <MeetingTopBar meetingId={meetingId || ''} socket={socketRef.current} />
 
       <div className="flex flex-1 overflow-hidden">
-        {/* Main video area */}
         <div className="flex-1 flex flex-col overflow-hidden">
           <VideoGrid remoteStreams={remoteStreams} />
           <MeetingControls
             meetingId={meetingId || ''}
             socket={socketRef.current}
             onLeave={handleLeaveMeeting}
+            onSwitchCamera={switchCamera}
           />
         </div>
 
-        {/* Sidepanel */}
         {(isChatOpen || isParticipantsOpen) && (
           <div className="w-80 border-l border-surface-600 flex flex-col animate-slide-up bg-surface-800">
             {isChatOpen && (
