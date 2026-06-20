@@ -6,6 +6,7 @@ export interface User {
 }
 
 export interface Meeting {
+  purpose: any;
   _id?: string;
   meetingId: string;
   title: string;

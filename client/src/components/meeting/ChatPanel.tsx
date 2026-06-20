@@ -7,7 +7,7 @@ import { format } from 'date-fns';
 import clsx from 'clsx';
 
 export default function ChatPanel({ meetingId, socket }: { meetingId: string; socket: Socket | null }) {
-  const { messages, toggleChat } = useMeetingStore();
+  const { messages, addMessage, toggleChat } = useMeetingStore();
   const { user } = useAuthStore();
   const [text, setText] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -19,16 +19,41 @@ export default function ChatPanel({ meetingId, socket }: { meetingId: string; so
   const sendMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!text.trim() || !socket) return;
-    socket.emit('send-message', {
+
+    const message = {
+      id: `${Date.now()}-${Math.random()}`,   // ✅ unique local id
       meetingId,
       content: text.trim(),
+      senderId: user?.id || socket.id,
       senderName: user?.name || 'Guest',
+      timestamp: new Date().toISOString(),
+    };
+
+    // ✅ Add to local store immediately so sender sees their own message
+    addMessage(message);
+
+    // ✅ Emit to server for other participants
+    socket.emit('send-message', {
+      meetingId,
+      content: message.content,
+      senderName: message.senderName,
+      messageId: message.id,          // send id so server can echo it back deduped
     });
+
     setText('');
+  };
+
+  // ✅ Allow sending with Enter key (Shift+Enter for newline if needed)
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage(e as any);
+    }
   };
 
   return (
     <div className="flex flex-col h-full">
+      {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-surface-600 flex-shrink-0">
         <h3 className="font-semibold text-white text-sm">In-Meeting Chat</h3>
         <button onClick={toggleChat} className="btn-ghost p-1">
@@ -44,15 +69,21 @@ export default function ChatPanel({ meetingId, socket }: { meetingId: string; so
             <p className="text-xs mt-1">Say hello to your team!</p>
           </div>
         )}
+
         {messages.map((msg) => {
-          const isMe = msg.senderId === user?.id || msg.senderName === user?.name;
+          // ✅ Check by id, senderId, OR name — covers all cases
+          const isMe =
+            msg.senderId === user?.id ||
+            msg.senderId === socket?.id ||
+            msg.senderName === user?.name;
+
           return (
             <div key={msg.id} className={clsx('flex flex-col', isMe ? 'items-end' : 'items-start')}>
               {!isMe && (
                 <span className="text-xs text-slate-500 mb-1 px-1">{msg.senderName}</span>
               )}
               <div className={clsx(
-                'max-w-[80%] px-3 py-2 rounded-2xl text-sm',
+                'max-w-[80%] px-3 py-2 rounded-2xl text-sm break-words',
                 isMe
                   ? 'bg-brand-600 text-white rounded-tr-sm'
                   : 'bg-surface-600 text-slate-200 rounded-tl-sm'
@@ -76,8 +107,13 @@ export default function ChatPanel({ meetingId, socket }: { meetingId: string; so
             placeholder="Message everyone..."
             value={text}
             onChange={e => setText(e.target.value)}
+            onKeyDown={handleKeyDown}
           />
-          <button type="submit" className="btn-primary p-2" disabled={!text.trim()}>
+          <button
+            type="submit"
+            className="btn-primary p-2"
+            disabled={!text.trim() || !socket}
+          >
             <Send size={16} />
           </button>
         </form>

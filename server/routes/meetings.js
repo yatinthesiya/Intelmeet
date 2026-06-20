@@ -1,14 +1,15 @@
 const express = require('express');
-const router = express.Router();
-const auth = require('../middleware/auth');
+const router  = express.Router();
+const protect = require('../middleware/auth');
 const {
-  createMeeting, getMeeting, getUserMeetings, endMeeting, saveSummary
+  createMeeting, getMeeting,
+  getUserMeetings, endMeeting, saveSummary,
 } = require('../controllers/meetingController');
 
-router.post('/create', auth, createMeeting);
-router.get('/user/:userId', auth, getUserMeetings);
-router.get('/:id', getMeeting);
-router.put('/:id/end', auth, endMeeting);
-router.put('/:id/summary', auth, saveSummary);
+router.post('/create',         protect, createMeeting);
+router.get('/user/:userId',    protect, getUserMeetings);
+router.get('/:id',             protect, getMeeting);
+router.put('/:id/end',         protect, endMeeting);
+router.put('/:id/summary',     protect, saveSummary);
 
 module.exports = router;

@@ -10,7 +10,11 @@ const ICE_SERVERS = {
   ],
 };
 
-export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: string, userName: string) => {
+export const useWebRTC = (
+  socketRef: React.RefObject<Socket | null>,
+  meetingId: string,
+  userName: string
+) => {
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const [, forceUpdate] = useState(0);
@@ -18,10 +22,8 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
 
   const initLocalStream = useCallback(async (audio = true, video = true) => {
     try {
-      // Stop any existing tracks first to release the camera
       const existing = useMeetingStore.getState().localStream;
       existing?.getTracks().forEach(t => t.stop());
-
       const stream = await navigator.mediaDevices.getUserMedia({ audio, video });
       setLocalStream(stream);
       return stream;
@@ -34,7 +36,6 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
   }, [setLocalStream]);
 
   const createPeerConnection = useCallback((targetId: string, stream: MediaStream) => {
-    // Close existing peer connection if any
     const existing = peersRef.current.get(targetId);
     if (existing) {
       existing.close();
@@ -42,12 +43,16 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
     }
 
     const pc = new RTCPeerConnection(ICE_SERVERS);
-
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
     pc.onicecandidate = (e) => {
       if (e.candidate && socketRef.current) {
-        socketRef.current.emit('ice-candidate', { targetId, candidate: e.candidate });
+        // ✅ FIXED: send meetingId + targetId so backend routes correctly
+        socketRef.current.emit('ice-candidate', {
+          meetingId,
+          targetId,
+          candidate: e.candidate,
+        });
       }
     };
 
@@ -69,14 +74,20 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
 
     peersRef.current.set(targetId, pc);
     return pc;
-  }, [socketRef, updateParticipantMedia]);
+  }, [socketRef, meetingId, updateParticipantMedia]);
 
   const initiateCall = useCallback(async (targetId: string, stream: MediaStream) => {
     const pc = createPeerConnection(targetId, stream);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    socketRef.current?.emit('offer', { targetId, offer, fromName: userName });
-  }, [createPeerConnection, socketRef, userName]);
+    // ✅ FIXED: send meetingId + fromName so backend can attach name to offer
+    socketRef.current?.emit('offer', {
+      meetingId,
+      targetId,
+      offer,
+      fromName: userName,
+    });
+  }, [createPeerConnection, socketRef, meetingId, userName]);
 
   const closePeer = useCallback((socketId: string) => {
     const pc = peersRef.current.get(socketId);
@@ -101,11 +112,7 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videoDevices = devices.filter(d => d.kind === 'videoinput');
-
-      if (videoDevices.length < 2) {
-        toast.error('No second camera found');
-        return;
-      }
+      if (videoDevices.length < 2) { toast.error('No second camera found'); return; }
 
       const currentStream = useMeetingStore.getState().localStream;
       const currentTrack = currentStream?.getVideoTracks()[0];
@@ -113,12 +120,10 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
       const nextDevice = videoDevices.find(d => d.deviceId !== currentDeviceId) || videoDevices[0];
 
       currentTrack?.stop();
-
       const newStream = await navigator.mediaDevices.getUserMedia({
         video: { deviceId: { exact: nextDevice.deviceId } },
         audio: false,
       });
-
       const newVideoTrack = newStream.getVideoTracks()[0];
 
       for (const pc of peersRef.current.values()) {
@@ -131,7 +136,6 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
         currentStream.addTrack(newVideoTrack);
         setLocalStream(currentStream);
       }
-
       toast.success('Camera switched');
     } catch (err) {
       console.error('Camera switch failed:', err);
@@ -139,32 +143,41 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
     }
   }, [setLocalStream]);
 
-  // Attach socket listeners when socket becomes available
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
 
-    const handleOffer = async ({ fromId, offer, fromName }: any) => {
+    const handleOffer = async ({ from, offer, fromName }: any) => {
+      // ✅ FIXED: backend sends 'from' not 'fromId'
       const stream = useMeetingStore.getState().localStream || new MediaStream();
-      const pc = createPeerConnection(fromId, stream);
+      const pc = createPeerConnection(from, stream);
       await pc.setRemoteDescription(new RTCSessionDescription(offer));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      socket.emit('answer', { targetId: fromId, answer });
-      addParticipant({ socketId: fromId, userId: fromId, name: fromName, audio: true, video: true });
+      socket.emit('answer', { meetingId, targetId: from, answer });
+      // ✅ Add participant with correct name from offer
+      addParticipant({
+        socketId: from,
+        userId: from,
+        name: fromName || 'Guest',
+        audio: true,
+        video: true,
+      });
     };
 
-    const handleAnswer = async ({ fromId, answer }: any) => {
-      const pc = peersRef.current.get(fromId);
+    const handleAnswer = async ({ from, answer }: any) => {
+      // ✅ FIXED: backend sends 'from' not 'fromId'
+      const pc = peersRef.current.get(from);
       if (pc && pc.signalingState !== 'stable') {
         await pc.setRemoteDescription(new RTCSessionDescription(answer));
       }
     };
 
-    const handleIceCandidate = async ({ fromId, candidate }: any) => {
-      const pc = peersRef.current.get(fromId);
-      if (pc) {
-        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) {}
+    const handleIceCandidate = async ({ from, candidate }: any) => {
+      // ✅ FIXED: backend sends 'from' not 'fromId'
+      const pc = peersRef.current.get(from);
+      if (pc && candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
       }
     };
 
@@ -175,15 +188,15 @@ export const useWebRTC = (socketRef: React.RefObject<Socket | null>, meetingId: 
     socket.on('offer', handleOffer);
     socket.on('answer', handleAnswer);
     socket.on('ice-candidate', handleIceCandidate);
-    socket.on('participant-media-state', handleMediaState);
+    socket.on('media-state', handleMediaState);
 
     return () => {
       socket.off('offer', handleOffer);
       socket.off('answer', handleAnswer);
       socket.off('ice-candidate', handleIceCandidate);
-      socket.off('participant-media-state', handleMediaState);
+      socket.off('media-state', handleMediaState);
     };
-  }, [socketRef.current, createPeerConnection, addParticipant, updateParticipantMedia]);
+  }, [socketRef.current, meetingId, createPeerConnection, addParticipant, updateParticipantMedia]);
 
   return {
     initLocalStream,

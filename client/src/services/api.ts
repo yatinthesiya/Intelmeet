@@ -8,8 +8,10 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   const stored = localStorage.getItem('intellmeet-auth');
   if (stored) {
-    const { state } = JSON.parse(stored);
-    if (state?.token) config.headers.Authorization = `Bearer ${state.token}`;
+    try {
+      const { state } = JSON.parse(stored);
+      if (state?.token) config.headers.Authorization = `Bearer ${state.token}`;
+    } catch {}
   }
   return config;
 });
@@ -34,9 +36,9 @@ export const authAPI = {
   getMe: () => api.get('/auth/me'),
 };
 
-// Meetings
+// Meetings — ✅ FIXED: create now sends title + purpose (not tags)
 export const meetingsAPI = {
-  create: (data: { title: string; tags?: string[] }) =>
+  create: (data: { title: string; purpose?: string }) =>
     api.post('/meetings/create', data),
   getById: (meetingId: string) => api.get(`/meetings/${meetingId}`),
   getUserMeetings: (userId: string) => api.get(`/meetings/user/${userId}`),
@@ -52,15 +54,13 @@ export const aiAPI = {
     duration?: number;
     participantCount?: number;
     chatMessages?: string[];
-    transcript?: string;       
+    transcript?: string;
   }) => api.post('/ai/summary', data),
 
-
-  generateSummaryDirect: async (data: {
-    transcript: string;
-    meetingTitle?: string;
-  }) => {
+  // Direct Gemini call (fallback if backend is down)
+  generateSummaryDirect: async (data: { transcript: string; meetingTitle?: string }) => {
     const GEMINI_KEY = import.meta.env.VITE_GEMINI_API_KEY;
+    if (!GEMINI_KEY) throw new Error('VITE_GEMINI_API_KEY not set');
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_KEY}`,
       {
@@ -70,7 +70,7 @@ export const aiAPI = {
           contents: [{ parts: [{ text:
             `Summarize this video call "${data.meetingTitle || 'Meeting'}":\n` +
             `- Key points\n- Decisions made\n- Action items\n\n${data.transcript}`
-          }] }]
+          }] }],
         }),
       }
     );

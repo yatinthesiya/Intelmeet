@@ -16,6 +16,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [showNewModal, setShowNewModal] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [newPurpose, setNewPurpose] = useState('');
   const [creating, setCreating] = useState(false);
   const [joinId, setJoinId] = useState('');
 
@@ -39,24 +40,33 @@ export default function DashboardPage() {
     }
   }, [loadMeetings]);
 
-  // FIX: Refresh stats when returning to dashboard (e.g. after a meeting ends)
   useEffect(() => {
     const handleFocus = () => loadMeetings();
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
   }, [loadMeetings]);
 
+  // ✅ FIXED: single navigate, safe meetingId fallback, correct order
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return toast.error('Meeting title required');
+    if (!newPurpose.trim()) return toast.error('Meeting purpose required');
     setCreating(true);
     try {
-      const res = await meetingsAPI.create({ title: newTitle });
-      const meeting = res.data.meeting;
-      toast.success('Meeting created!');
+      const res = await meetingsAPI.create({ title: newTitle, purpose: newPurpose });
+      const meeting = res.data.meeting || res.data;
+      const meetingId = meeting.meetingId || meeting._id;
+
+      if (!meetingId) {
+        toast.error('Server did not return a meeting ID. Please try again.');
+        return;
+      }
+
       setShowNewModal(false);
       setNewTitle('');
-      navigate(`/meeting/${meeting.meetingId}`);
+      setNewPurpose('');
+      toast.success('Meeting created!');
+      navigate(`/meeting/${meetingId}`); // ✅ Only one navigate, always valid ID
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to create meeting');
     } finally {
@@ -71,31 +81,42 @@ export default function DashboardPage() {
     navigate(`/meeting/${id}`);
   };
 
-  // FIX: Real stats from actual meeting data
+  const handleCloseModal = () => {
+    setShowNewModal(false);
+    setNewTitle('');
+    setNewPurpose('');
+  };
+
   const totalMinutes = meetings.reduce((acc, m) => acc + (m.duration || 0), 0);
-  const hoursDisplay = totalMinutes >= 60
-    ? `${(totalMinutes / 60).toFixed(1)}h`
-    : `${totalMinutes}m`;
+  const hoursDisplay =
+    totalMinutes >= 60
+      ? `${(totalMinutes / 60).toFixed(1)}h`
+      : `${totalMinutes}m`;
   const collaborators = new Set(
     meetings.flatMap(m => (m.participants || []).map((p: any) => p.name || p.userId))
   ).size;
 
   const stats = [
-    { icon: Video, label: 'Total Meetings', value: meetings.length, color: 'text-brand-400' },
-    { icon: Clock, label: 'Time in Meetings', value: hoursDisplay, color: 'text-emerald-400' },
-    { icon: Zap, label: 'AI Summaries', value: meetings.filter(m => m.summary).length, color: 'text-amber-400' },
-    { icon: Users, label: 'Collaborators', value: collaborators, color: 'text-rose-400' },
+    { icon: Video,    label: 'Total Meetings',  value: meetings.length,                          color: 'text-brand-400'   },
+    { icon: Clock,    label: 'Time in Meetings', value: hoursDisplay,                             color: 'text-emerald-400' },
+    { icon: Zap,      label: 'AI Summaries',     value: meetings.filter(m => m.summary).length,  color: 'text-amber-400'   },
+    { icon: Users,    label: 'Collaborators',    value: collaborators,                            color: 'text-rose-400'    },
   ];
+
+  const greeting =
+    new Date().getHours() < 12 ? 'morning' :
+    new Date().getHours() < 17 ? 'afternoon' : 'evening';
 
   return (
     <div className="flex min-h-screen bg-surface-900">
       <Sidebar />
       <main className="flex-1 ml-64 p-8 max-w-6xl">
+
         {/* Header */}
         <div className="mb-8 animate-fade-in">
           <h1 className="text-3xl font-bold text-white">
-            Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'},
-            <span className="text-brand-400"> {user?.name?.split(' ')[0]}</span> ...
+            Good {greeting},
+            <span className="text-brand-400"> {user?.name?.split(' ')[0]}</span> 👋
           </h1>
           <p className="text-slate-400 mt-1">{format(new Date(), 'EEEE, MMMM do yyyy')}</p>
         </div>
@@ -114,7 +135,9 @@ export default function DashboardPage() {
         {/* Quick Actions */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
           <div className="card border-brand-600/30 bg-gradient-to-br from-brand-900/40 to-surface-800">
-            <h3 className="font-semibold text-white mb-1 flex items-center gap-2"><Plus size={16} className="text-brand-400"/> Start New Meeting</h3>
+            <h3 className="font-semibold text-white mb-1 flex items-center gap-2">
+              <Plus size={16} className="text-brand-400" /> Start New Meeting
+            </h3>
             <p className="text-slate-400 text-sm mb-4">Create an instant meeting room</p>
             <button onClick={() => setShowNewModal(true)} className="btn-primary text-sm">
               New Meeting
@@ -122,12 +145,18 @@ export default function DashboardPage() {
           </div>
 
           <div className="card">
-            <h3 className="font-semibold text-white mb-1 flex items-center gap-2"><LogIn size={16} className="text-brand-400"/> Join Meeting</h3>
+            <h3 className="font-semibold text-white mb-1 flex items-center gap-2">
+              <LogIn size={16} className="text-brand-400" /> Join Meeting
+            </h3>
             <p className="text-slate-400 text-sm mb-4">Enter a meeting ID to join</p>
             <form onSubmit={handleJoin} className="flex gap-2">
-              <input className="input text-sm font-mono uppercase tracking-widest flex-1"
-                placeholder="Meeting ID" value={joinId}
-                onChange={e => setJoinId(e.target.value)} maxLength={8} />
+              <input
+                className="input text-sm font-mono uppercase tracking-widest flex-1"
+                placeholder="Meeting ID"
+                value={joinId}
+                onChange={e => setJoinId(e.target.value)}
+                maxLength={8}
+              />
               <button type="submit" className="btn-secondary text-sm px-3">Join</button>
             </form>
           </div>
@@ -154,8 +183,13 @@ export default function DashboardPage() {
             </div>
           ) : (
             <div className="grid gap-3">
-              {meetings.map((meeting) => (
-                <MeetingCard key={meeting._id || meeting.meetingId} meeting={meeting} onNavigate={navigate} onRefresh={loadMeetings} />
+              {meetings.map(meeting => (
+                <MeetingCard
+                  key={meeting._id || meeting.meetingId}
+                  meeting={meeting}
+                  onNavigate={navigate}
+                  onRefresh={loadMeetings}
+                />
               ))}
             </div>
           )}
@@ -164,23 +198,57 @@ export default function DashboardPage() {
 
       {/* New Meeting Modal */}
       {showNewModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in"
+          onClick={e => { if (e.target === e.currentTarget) handleCloseModal(); }}
+        >
           <div className="glass-strong rounded-2xl p-6 w-full max-w-md shadow-2xl">
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-semibold text-white">New Meeting</h2>
-              <button onClick={() => setShowNewModal(false)} className="btn-ghost p-1.5">
+              <button onClick={handleCloseModal} className="btn-ghost p-1.5">
                 <X size={18} />
               </button>
             </div>
+
             <form onSubmit={handleCreate} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">Meeting Title</label>
-                <input className="input" placeholder="e.g. Product Sync, Sprint Planning..."
-                  value={newTitle} onChange={e => setNewTitle(e.target.value)} autoFocus />
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  Meeting Title
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Product Sync, Sprint Planning..."
+                  value={newTitle}
+                  onChange={e => setNewTitle(e.target.value)}
+                  autoFocus
+                />
               </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  Meeting Purpose
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Weekly sync, Project review, Brainstorm..."
+                  value={newPurpose}
+                  onChange={e => setNewPurpose(e.target.value)}
+                />
+              </div>
+
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowNewModal(false)} className="btn-secondary flex-1">Cancel</button>
-                <button type="submit" className="btn-primary flex-1 flex items-center justify-center gap-2" disabled={creating}>
+                <button
+                  type="button"
+                  onClick={handleCloseModal}
+                  className="btn-secondary flex-1"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary flex-1 flex items-center justify-center gap-2"
+                  disabled={creating}
+                >
                   {creating && <Loader2 size={15} className="animate-spin" />}
                   {creating ? 'Creating...' : 'Start Meeting'}
                 </button>
@@ -193,24 +261,25 @@ export default function DashboardPage() {
   );
 }
 
-function MeetingCard({ meeting, onNavigate, onRefresh }: {
+// ─── Meeting Card ────────────────────────────────────────────────────────────
+
+function MeetingCard({
+  meeting,
+  onNavigate,
+  onRefresh,
+}: {
   meeting: Meeting;
   onNavigate: (path: string) => void;
   onRefresh: () => void;
 }) {
   const statusColors: Record<string, string> = {
-    active: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-    ended: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
-    scheduled: 'bg-brand-500/20 text-brand-400 border-brand-500/30',
+    active:    'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+    ended:     'bg-slate-500/20   text-slate-400   border-slate-500/30',
+    scheduled: 'bg-brand-500/20   text-brand-400   border-brand-500/30',
   };
 
-  const handleRejoin = () => {
-    onNavigate(`/meeting/${meeting.meetingId}`);
-  };
-
-  const handleSummary = () => {
-    onNavigate(`/meeting/${meeting.meetingId}/summary`);
-  };
+  // ✅ Always use meetingId, never undefined
+  const id = meeting.meetingId || meeting._id;
 
   return (
     <div className="card hover:border-surface-500 transition-all duration-200 flex items-center justify-between gap-4 group">
@@ -220,26 +289,43 @@ function MeetingCard({ meeting, onNavigate, onRefresh }: {
         </div>
         <div className="min-w-0">
           <p className="font-medium text-white truncate">{meeting.title}</p>
+          {meeting.purpose && (
+            <p className="text-slate-500 text-xs truncate">{meeting.purpose}</p>
+          )}
           <div className="flex items-center gap-3 mt-0.5">
             <span className="text-slate-500 text-xs">
               {format(new Date(meeting.startTime || meeting.createdAt), 'MMM d, h:mm a')}
             </span>
-            <span className="font-mono text-xs text-slate-600">{meeting.meetingId}</span>
+            {/* ✅ Only show meetingId if it's a valid non-undefined string */}
+            {id && id !== 'undefined' && (
+              <span className="font-mono text-xs text-slate-600">{id}</span>
+            )}
             {meeting.duration ? (
               <span className="text-slate-600 text-xs">{meeting.duration}m</span>
             ) : null}
           </div>
         </div>
       </div>
+
       <div className="flex items-center gap-3 flex-shrink-0">
-        <span className={`badge border ${statusColors[meeting.status]}`}>
+        <span className={`badge border ${statusColors[meeting.status] ?? statusColors.ended}`}>
           {meeting.status}
         </span>
         {meeting.status === 'active' && (
-          <button onClick={handleRejoin} className="btn-primary text-xs py-1.5 px-3">Rejoin</button>
+          <button
+            onClick={() => onNavigate(`/meeting/${id}`)}
+            className="btn-primary text-xs py-1.5 px-3"
+          >
+            Rejoin
+          </button>
         )}
         {meeting.status === 'ended' && (
-          <button onClick={handleSummary} className="btn-secondary text-xs py-1.5 px-3">Summary</button>
+          <button
+            onClick={() => onNavigate(`/meeting/${id}/summary`)}
+            className="btn-secondary text-xs py-1.5 px-3"
+          >
+            Summary
+          </button>
         )}
       </div>
     </div>
